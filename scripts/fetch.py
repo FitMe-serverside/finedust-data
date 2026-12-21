@@ -22,6 +22,12 @@ SIDO = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "�
 KST = timezone(timedelta(hours=9))
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "data")
+# 작업 제한(10분)에 걸려 '취소'되지 않도록 6분 안에 끝낸다. 남은 시도는 지난 값을 남겨 둔다.
+DEADLINE = time.monotonic() + 6 * 60
+
+
+def left():
+    return DEADLINE - time.monotonic()
 
 
 def call(path, **params):
@@ -29,9 +35,11 @@ def call(path, **params):
     url = f"{BASE}/{path}?" + urllib.parse.urlencode(params)
     last = None
     for attempt in range(3):
+        if left() < 5:
+            raise RuntimeError(f"{path} skipped: out of time ({last})")
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "finedust-data/1.0"})
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=min(20, left())) as r:
                 body = r.read().decode("utf-8")
             j = json.loads(body)
             head = j["response"]["header"]
@@ -40,7 +48,7 @@ def call(path, **params):
             return j["response"]["body"]["items"]
         except Exception as e:  # 잠깐 실패는 재시도
             last = e
-            time.sleep(3 * (attempt + 1))
+            time.sleep(min(3 * (attempt + 1), max(0, left() - 5)))
     raise RuntimeError(f"{path} failed: {last}")
 
 
@@ -107,6 +115,9 @@ def fetch_all():
 def fetch_by_sido(prev):
     out, failed = {}, []
     for sido in SIDO:
+        if left() < 5:
+            failed.append(sido)
+            continue
         try:
             items = call("ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty",
                          sidoName=sido, numOfRows=1000, pageNo=1, ver="1.0")
